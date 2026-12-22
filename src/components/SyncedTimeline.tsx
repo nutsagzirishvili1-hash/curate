@@ -234,13 +234,17 @@ export function SyncedTimeline({
   }, [activeLabs, activeMeds, activeAppointments, meta]);
 
   const W = 920;
-  const H = 260;
-  const PAD_L = 48;
-  const PAD_R = 28;
-  const PAD_T = 22;
-  const PAD_B = 48;
+  const H = 312;
+  const PAD_L = 56;
+  const PAD_R = 40;
+  const PAD_T = 28;
+  const PAD_B = 86;
   const plotW = W - PAD_L - PAD_R;
   const plotH = H - PAD_T - PAD_B;
+  const plotBottom = PAD_T + plotH;
+  const medLaneY = plotBottom + 19;
+  const aptLaneY = plotBottom + 41;
+  const xTickY = plotBottom + 69;
 
   const xOf = (dateStr: string) => {
     const t = new Date(dateStr).getTime();
@@ -259,11 +263,126 @@ export function SyncedTimeline({
 
   const areaPath =
     activeLabs.length > 1
-      ? `${linePath} L ${xOf(activeLabs[activeLabs.length - 1].date).toFixed(1)} ${(PAD_T + plotH).toFixed(1)} L ${xOf(activeLabs[0].date).toFixed(1)} ${(PAD_T + plotH).toFixed(1)} Z`
+      ? `${linePath} L ${xOf(activeLabs[activeLabs.length - 1].date).toFixed(1)} ${plotBottom.toFixed(1)} L ${xOf(activeLabs[0].date).toFixed(1)} ${plotBottom.toFixed(1)} Z`
       : '';
 
   const normalTopY = yOf(meta.normalMax);
   const normalBottomY = yOf(meta.normalMin);
+
+  // Build collision-free X-axis date ticks (minimum 76px spacing in SVG coordinates)
+  const xAxisTicks = useMemo(() => {
+    const candidates: Array<{ date: string; x: number; priority: number }> = [
+      ...activeLabs.map((l) => ({ date: l.date, x: xOf(l.date), priority: 3 })),
+      ...activeAppointments.map((a) => ({ date: a.date, x: xOf(a.date), priority: 2 })),
+      ...activeMeds.map((m) => ({ date: m.date, x: xOf(m.date), priority: 1 })),
+    ];
+
+    const byDate = new Map<string, { date: string; x: number; priority: number }>();
+    for (const c of candidates) {
+      const existing = byDate.get(c.date);
+      if (!existing || c.priority > existing.priority) {
+        byDate.set(c.date, c);
+      }
+    }
+
+    const sortedByPriority = Array.from(byDate.values()).sort(
+      (a, b) => b.priority - a.priority || a.x - b.x,
+    );
+
+    const MIN_GAP = 76;
+    const placed: Array<{ date: string; x: number; labelX: number }> = [];
+    for (const c of sortedByPriority) {
+      const labelX = Math.max(PAD_L + 22, Math.min(W - PAD_R - 22, c.x));
+      if (placed.every((p) => Math.abs(p.labelX - labelX) >= MIN_GAP)) {
+        placed.push({ date: c.date, x: c.x, labelX });
+      }
+    }
+
+    return placed.sort((a, b) => a.labelX - b.labelX);
+  }, [activeLabs, activeMeds, activeAppointments, minTime, maxTime]);
+
+  // Separate close medication markers slightly in Y within their own lane
+  const medMarkers = useMemo(() => {
+    const out: Array<{ med: MedicationEntry; x: number; y: number }> = [];
+    for (const med of activeMeds) {
+      const mx = xOf(med.date);
+      const overlapCount = out.filter((p) => Math.abs(p.x - mx) < 13).length;
+      const offsetY = overlapCount % 2 === 0 ? 0 : -8;
+      out.push({ med, x: mx, y: medLaneY + offsetY });
+    }
+    return out;
+  }, [activeMeds, minTime, maxTime, medLaneY]);
+
+  // Separate close appointment markers slightly in Y within their own lane
+  const aptMarkers = useMemo(() => {
+    const out: Array<{ apt: AppointmentEntry; x: number; y: number }> = [];
+    for (const apt of activeAppointments) {
+      const ax = xOf(apt.date);
+      const overlapCount = out.filter((p) => Math.abs(p.x - ax) < 14).length;
+      const offsetY = overlapCount % 2 === 0 ? 0 : -9;
+      out.push({ apt, x: ax, y: aptLaneY + offsetY });
+    }
+    return out;
+  }, [activeAppointments, minTime, maxTime, aptLaneY]);
+
+  // Unified chronological rows for the legible Grid/Table below the chart
+  const chronologicalRows = useMemo(() => {
+    type TimelineRow =
+      | { kind: 'lab'; id: string; date: string; lab: LabReading; trend: TrendDirection; delta: number | null }
+      | { kind: 'med'; id: string; date: string; med: MedicationEntry }
+      | { kind: 'apt'; id: string; date: string; apt: AppointmentEntry };
+
+    const labRows: TimelineRow[] = activeLabs.map((lab, idx) => {
+      const prev = idx > 0 ? activeLabs[idx - 1] : null;
+      const trend = prev ? evaluateTrend(prev.value, lab.value, meta) : 'stable';
+      const delta = prev ? lab.value - prev.value : null;
+      return { kind: 'lab', id: lab.id, date: lab.date, lab, trend, delta };
+    });
+
+    const medRows: TimelineRow[] = activeMeds.map((med) => ({
+      kind: 'med',
+      id: med.id,
+      date: med.date,
+      med,
+    }));
+
+    const aptRows: TimelineRow[] = activeAppointments.map((apt) => ({
+      kind: 'apt',
+      id: apt.id,
+      date: apt.date,
+      apt,
+    }));
+
+    const kindRank: Record<TimelineRow['kind'], number> = { lab: 0, med: 1, apt: 2 };
+    return [...labRows, ...medRows, ...aptRows].sort(
+      (a, b) => a.date.localeCompare(b.date) || kindRank[a.kind] - kindRank[b.kind],
+    );
+  }, [activeLabs, activeMeds, activeAppointments, meta]);
+
+  // Compute smart non-overlapping value label Y positions for lab dots
+  const labLabelCoords = useMemo(() => {
+    const placed: Array<{ x: number; y: number }> = [];
+    return activeLabs.map((pt) => {
+      const cx = xOf(pt.date);
+      const cy = yOf(pt.value);
+      let labelY = cy - 12;
+      const tooHigh = labelY < PAD_T + 8;
+      const collidesAbove = placed.some(
+        (p) => Math.abs(p.x - cx) < 42 && Math.abs(p.y - labelY) < 16,
+      );
+      if (tooHigh || collidesAbove) {
+        const belowY = cy + 20;
+        if (belowY <= plotBottom - 4) {
+          labelY = belowY;
+        } else {
+          labelY = Math.max(PAD_T + 10, cy - 22);
+        }
+      }
+      const labelX = Math.max(PAD_L + 16, Math.min(W - PAD_R - 16, cx));
+      placed.push({ x: labelX, y: labelY });
+      return { pt, cx, cy, labelX, labelY };
+    });
+  }, [activeLabs, minTime, maxTime, minVal, maxVal, plotBottom]);
 
   const selectedLab = activeLabs.find((l) => l.id === selectedEventId) ?? null;
   const selectedMed = activeMeds.find((m) => m.id === selectedEventId) ?? null;
@@ -452,8 +571,8 @@ export function SyncedTimeline({
         {/* Sheet Header with Mounted Character Portrait Frame */}
         <div className="p-5 sm:p-6 border-b border-[#BCD2E8] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="hidden sm:flex items-end justify-center w-14 h-16 rounded-md bg-[#F5F9FC] border border-[#BCD2E8] overflow-hidden shrink-0">
-              <CharacterPose pose={contextPose} className="h-[58px] w-auto" />
+            <div className="hidden sm:flex items-end justify-center w-16 h-[68px] rounded-md bg-[#F5F9FC] border border-[#BCD2E8] px-1 pt-1 pb-0 overflow-hidden shrink-0">
+              <CharacterPose pose={contextPose} className="h-[62px] w-auto" />
             </div>
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2 text-xs text-[#3F5D7D]">
@@ -556,15 +675,22 @@ export function SyncedTimeline({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              <div className="space-y-2">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="space-y-2.5 min-w-0">
                 <div className="text-xs font-semibold text-[#1259A3]">ბოლო ანალიზები</div>
-                <ul className="space-y-1.5 text-sm">
+                <ul className="divide-y divide-[#BCD2E8]/60 text-sm">
                   {briefData.latestLabs.map((row) =>
                     row.last ? (
-                      <li key={row.meta.id} className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                        <span className="text-[#0D223A] font-medium">{row.meta.label}</span>
-                        <span className={`text-xs font-semibold tabular-nums ${trendColorMap[row.trend]}`}>
+                      <li
+                        key={row.meta.id}
+                        className="py-1.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 min-w-0"
+                      >
+                        <span className="text-[#0D223A] font-medium min-w-0 break-words">
+                          {row.meta.label}
+                        </span>
+                        <span
+                          className={`text-xs font-semibold tabular-nums whitespace-nowrap shrink-0 ${trendColorMap[row.trend]}`}
+                        >
                           {row.last.value} {row.meta.unit} - {trendLabelMap[row.trend]}
                         </span>
                       </li>
@@ -573,17 +699,21 @@ export function SyncedTimeline({
                 </ul>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-2.5 min-w-0">
                 <div className="text-xs font-semibold text-[#1259A3]">მიმდინარე დოზები</div>
-                <ul className="space-y-1.5 text-sm">
+                <ul className="divide-y divide-[#BCD2E8]/60 text-sm">
                   {briefData.currentDoses.length === 0 ? (
-                    <li className="text-xs text-[#3F5D7D]">ჩანაწერები არ არის.</li>
+                    <li className="py-1.5 text-xs text-[#3F5D7D]">ჩანაწერები არ არის.</li>
                   ) : (
                     briefData.currentDoses.map((med) => (
-                      <li key={med.id} className="text-[#0D223A]">
-                        <div className="font-medium leading-snug">{med.name}</div>
-                        <div className="text-xs text-[#3F5D7D] tabular-nums">
-                          {med.dose} - {formatShortDateKa(med.date)}
+                      <li key={med.id} className="py-1.5 space-y-0.5 min-w-0">
+                        <div className="font-medium leading-snug text-[#0D223A] break-words">
+                          {med.name}
+                        </div>
+                        <div className="text-xs text-[#3F5D7D] tabular-nums flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <span>{med.dose}</span>
+                          <span aria-hidden="true">-</span>
+                          <span className="whitespace-nowrap">{formatShortDateKa(med.date)}</span>
                         </div>
                       </li>
                     ))
@@ -591,17 +721,21 @@ export function SyncedTimeline({
                 </ul>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-2.5 min-w-0">
                 <div className="text-xs font-semibold text-[#1259A3]">მომავალი ჩაწერები</div>
-                <ul className="space-y-1.5 text-sm">
+                <ul className="divide-y divide-[#BCD2E8]/60 text-sm">
                   {briefData.upcomingBookings.length === 0 ? (
-                    <li className="text-xs text-[#3F5D7D]">მომავალი ვიზიტი არ არის.</li>
+                    <li className="py-1.5 text-xs text-[#3F5D7D]">მომავალი ვიზიტი არ არის.</li>
                   ) : (
                     briefData.upcomingBookings.map((apt) => (
-                      <li key={apt.id} className="text-[#0D223A]">
-                        <div className="font-medium leading-snug">{apt.doctor}</div>
-                        <div className="text-xs text-[#3F5D7D] tabular-nums">
-                          {apt.clinic} - {formatDateKa(apt.date)}
+                      <li key={apt.id} className="py-1.5 space-y-0.5 min-w-0">
+                        <div className="font-medium leading-snug text-[#0D223A] break-words">
+                          {apt.doctor}
+                        </div>
+                        <div className="text-xs text-[#3F5D7D] tabular-nums flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <span className="break-words">{apt.clinic}</span>
+                          <span aria-hidden="true">-</span>
+                          <span className="whitespace-nowrap">{formatDateKa(apt.date)}</span>
                         </div>
                       </li>
                     ))
@@ -689,197 +823,289 @@ export function SyncedTimeline({
               </div>
             </div>
           ) : (
-            <div className="animate-view-enter space-y-3">
-              <div className="rounded-lg light-table-surface border border-[#BCD2E8] p-3 sm:p-4">
-                <svg
-                  viewBox={`0 0 ${W} ${H}`}
-                  className="w-full h-auto block"
-                  role="img"
-                  aria-label={`${meta.label} დროის ხაზის გრაფიკი`}
-                >
-                  <rect
-                    x={PAD_L}
-                    y={Math.max(PAD_T, normalTopY)}
-                    width={plotW}
-                    height={Math.max(2, Math.min(PAD_T + plotH, normalBottomY) - Math.max(PAD_T, normalTopY))}
-                    fill="#146B50"
-                    fillOpacity="0.09"
-                  />
-                  <text
-                    x={PAD_L + 8}
-                    y={Math.max(PAD_T + 12, normalTopY + 13)}
-                    fill="#146B50"
-                    fontSize="11"
-                    fontWeight="600"
-                  >
+            <div className="animate-view-enter space-y-4">
+              <div className="rounded-lg light-table-surface border border-[#BCD2E8] p-3.5 sm:p-5 space-y-3 overflow-hidden">
+                {/* Clean Chart Meta Bar above SVG (eliminates in-plot label collisions) */}
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#3F5D7D]">
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <span className="w-2.5 h-2.5 rounded-full border-2 border-[#1259A3] bg-[#FFFFFF]" aria-hidden="true" />
+                      ანალიზი (ნიმუში)
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <span className="w-2.5 h-2.5 rounded-[2px] bg-[#1259A3]" aria-hidden="true" />
+                      დოზა
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <span className="w-2.5 h-2.5 rotate-45 bg-[#1178A8] scale-90" aria-hidden="true" />
+                      ჩაწერა
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#146B50] bg-[#E4F2EC] border border-[#146B50]/20 px-2.5 py-1 rounded-md tabular-nums whitespace-nowrap">
                     ნორმა: {meta.normalMin}-{meta.normalMax} {meta.unit}
-                  </text>
-
-                  {yTicks.map((tick, idx) => {
-                    const y = yOf(tick);
-                    return (
-                      <g key={idx}>
-                        <line
-                          x1={PAD_L}
-                          x2={PAD_L + plotW}
-                          y1={y}
-                          y2={y}
-                          stroke="#BCD2E8"
-                          strokeDasharray={idx === 0 ? undefined : '3 3'}
-                        />
-                        <text
-                          x={PAD_L - 8}
-                          y={y + 3.5}
-                          textAnchor="end"
-                          fill="#3F5D7D"
-                          fontSize="10.5"
-                        >
-                          {tick.toFixed(tick >= 10 ? 0 : 1)}
-                        </text>
-                      </g>
-                    );
-                  })}
-
-                  {activeMeds.map((med) => {
-                    const mx = xOf(med.date);
-                    const isSelected = selectedEventId === med.id;
-                    return (
-                      <g
-                        key={med.id}
-                        className="cursor-pointer"
-                        onClick={() => setSelectedEventId(med.id)}
-                      >
-                        <line
-                          x1={mx}
-                          x2={mx}
-                          y1={PAD_T}
-                          y2={PAD_T + plotH + 12}
-                          stroke={isSelected ? '#1178A8' : '#8AA3B8'}
-                          strokeWidth={isSelected ? 2 : 1.2}
-                          strokeDasharray="4 3"
-                        />
-                        <rect
-                          x={mx - 5}
-                          y={PAD_T + plotH + 8}
-                          width={10}
-                          height={10}
-                          rx={2}
-                          fill={isSelected ? '#1178A8' : '#1259A3'}
-                        />
-                      </g>
-                    );
-                  })}
-
-                  {activeAppointments.map((apt) => {
-                    const ax = xOf(apt.date);
-                    const ay = PAD_T + plotH + 13;
-                    const isSelected = selectedEventId === apt.id;
-                    const fill = apt.status === 'upcoming' ? '#1178A8' : '#3F5D7D';
-                    return (
-                      <g
-                        key={apt.id}
-                        className="cursor-pointer"
-                        onClick={() => setSelectedEventId(apt.id)}
-                      >
-                        <line
-                          x1={ax}
-                          x2={ax}
-                          y1={PAD_T}
-                          y2={ay}
-                          stroke={isSelected ? '#1178A8' : '#88ADD1'}
-                          strokeWidth={isSelected ? 2 : 1.2}
-                          strokeDasharray="2 3"
-                        />
-                        <polygon
-                          points={`${ax},${ay - 6.5} ${ax + 6.5},${ay} ${ax},${ay + 6.5} ${ax - 6.5},${ay}`}
-                          fill={isSelected ? '#0D223A' : fill}
-                        />
-                        <text
-                          x={ax}
-                          y={PAD_T + plotH + 35}
-                          textAnchor="middle"
-                          fill="#3F5D7D"
-                          fontSize="10"
-                        >
-                          {formatShortDateKa(apt.date)}
-                        </text>
-                      </g>
-                    );
-                  })}
-
-                  {areaPath && <path d={areaPath} fill="#1259A3" fillOpacity="0.06" />}
-
-                  {linePath && (
-                    <path
-                      d={linePath}
-                      fill="none"
-                      stroke="#1259A3"
-                      strokeWidth="2.5"
-                      strokeLinejoin="round"
-                      strokeLinecap="round"
-                    />
-                  )}
-
-                  {activeLabs.map((pt, idx) => {
-                    const cx = xOf(pt.date);
-                    const cy = yOf(pt.value);
-                    const trend =
-                      idx > 0 ? evaluateTrend(activeLabs[idx - 1].value, pt.value, meta) : 'stable';
-                    const pointColor =
-                      idx === 0
-                        ? '#1259A3'
-                        : trend === 'progress'
-                          ? '#146B50'
-                          : trend === 'regression'
-                            ? '#A33636'
-                            : '#1259A3';
-                    const isSelected = selectedEventId === pt.id;
-                    return (
-                      <g
-                        key={pt.id}
-                        className="cursor-pointer"
-                        onClick={() => setSelectedEventId(pt.id)}
-                      >
-                        {isSelected && (
-                          <circle cx={cx} cy={cy} r={11} fill={pointColor} fillOpacity="0.16" />
-                        )}
-                        <circle
-                          cx={cx}
-                          cy={cy}
-                          r={isSelected ? 6 : 5}
-                          fill="#FFFFFF"
-                          stroke={pointColor}
-                          strokeWidth="2.5"
-                        />
-                        <text
-                          x={cx}
-                          y={cy - 11}
-                          textAnchor="middle"
-                          fill="#0D223A"
-                          fontSize="11.5"
-                          fontWeight="600"
-                        >
-                          {pt.value}
-                        </text>
-                        <text
-                          x={cx}
-                          y={PAD_T + plotH + 35}
-                          textAnchor="middle"
-                          fill="#3F5D7D"
-                          fontSize="10"
-                        >
-                          {formatShortDateKa(pt.date)}
-                        </text>
-                      </g>
-                    );
-                  })}
-                </svg>
-
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-2 px-1 text-xs text-[#3F5D7D]">
-                  <span>● ანალიზის შედეგი (ნიმუში)</span>
-                  <span>■ მედიკამენტი / დოზა</span>
-                  <span>◆ კლინიკის ჩაწერა</span>
+                  </span>
                 </div>
+
+                {/* Responsive SVG Wrapper: full width on desktop, clean inner horizontal scroll on narrow mobile */}
+                <div className="overflow-x-auto -mx-1 px-1 pb-1">
+                  <svg
+                    viewBox={`0 0 ${W} ${H}`}
+                    className="w-full min-w-[620px] h-auto block"
+                    role="img"
+                    aria-label={`${meta.label} დროის ხაზის გრაფიკი`}
+                  >
+                    {/* Normal Reference Band */}
+                    <rect
+                      x={PAD_L}
+                      y={Math.max(PAD_T, normalTopY)}
+                      width={plotW}
+                      height={Math.max(2, Math.min(plotBottom, normalBottomY) - Math.max(PAD_T, normalTopY))}
+                      fill="#146B50"
+                      fillOpacity="0.09"
+                    />
+
+                    {/* Horizontal Y Gridlines & Tabular Y Labels */}
+                    {yTicks.map((tick, idx) => {
+                      const y = yOf(tick);
+                      const formatted =
+                        meta.unit === '%' || meta.id === 'tsh'
+                          ? tick.toFixed(1)
+                          : tick.toFixed(0);
+                      return (
+                        <g key={idx}>
+                          <line
+                            x1={PAD_L}
+                            x2={PAD_L + plotW}
+                            y1={y}
+                            y2={y}
+                            stroke={idx === 0 ? '#88ADD1' : '#BCD2E8'}
+                            strokeWidth={idx === 0 ? 1.25 : 1}
+                            strokeDasharray={idx === 0 ? undefined : '3 3'}
+                          />
+                          <text
+                            x={PAD_L - 10}
+                            y={y + 4}
+                            textAnchor="end"
+                            fill="#3F5D7D"
+                            fontSize="11"
+                            className="tabular-nums"
+                          >
+                            {formatted}
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {/* Dedicated Marker Lane Labels (left gutter) */}
+                    <text
+                      x={PAD_L - 10}
+                      y={medLaneY + 3.5}
+                      textAnchor="end"
+                      fill="#3F5D7D"
+                      fontSize="10"
+                      fontWeight="600"
+                    >
+                      დოზა
+                    </text>
+                    <text
+                      x={PAD_L - 10}
+                      y={aptLaneY + 3.5}
+                      textAnchor="end"
+                      fill="#3F5D7D"
+                      fontSize="10"
+                      fontWeight="600"
+                    >
+                      ვიზიტი
+                    </text>
+
+                    {/* Subtle Lane Divider Hairlines */}
+                    <line
+                      x1={PAD_L}
+                      x2={PAD_L + plotW}
+                      y1={medLaneY}
+                      y2={medLaneY}
+                      stroke="#DCE9F6"
+                      strokeWidth="1"
+                    />
+                    <line
+                      x1={PAD_L}
+                      x2={PAD_L + plotW}
+                      y1={aptLaneY}
+                      y2={aptLaneY}
+                      stroke="#DCE9F6"
+                      strokeWidth="1"
+                    />
+
+                    {/* Medication Square Markers in Dedicated Row */}
+                    {medMarkers.map(({ med, x: mx, y: my }) => {
+                      const isSelected = selectedEventId === med.id;
+                      return (
+                        <g
+                          key={med.id}
+                          className="cursor-pointer"
+                          onClick={() => setSelectedEventId(med.id)}
+                        >
+                          <line
+                            x1={mx}
+                            x2={mx}
+                            y1={PAD_T}
+                            y2={my}
+                            stroke={isSelected ? '#1178A8' : '#8AA3B8'}
+                            strokeWidth={isSelected ? 1.8 : 1}
+                            strokeDasharray="4 4"
+                            strokeOpacity={isSelected ? 1 : 0.65}
+                          />
+                          {isSelected && (
+                            <rect
+                              x={mx - 9}
+                              y={my - 9}
+                              width={18}
+                              height={18}
+                              rx={4}
+                              fill="#1178A8"
+                              fillOpacity="0.16"
+                            />
+                          )}
+                          <rect
+                            x={mx - 5}
+                            y={my - 5}
+                            width={10}
+                            height={10}
+                            rx={2}
+                            fill={isSelected ? '#0D223A' : '#1259A3'}
+                            stroke="#F9FCFF"
+                            strokeWidth="1.5"
+                          />
+                        </g>
+                      );
+                    })}
+
+                    {/* Appointment Diamond Markers in Separate Row */}
+                    {aptMarkers.map(({ apt, x: ax, y: ay }) => {
+                      const isSelected = selectedEventId === apt.id;
+                      const fill = apt.status === 'upcoming' ? '#1178A8' : '#537394';
+                      return (
+                        <g
+                          key={apt.id}
+                          className="cursor-pointer"
+                          onClick={() => setSelectedEventId(apt.id)}
+                        >
+                          <line
+                            x1={ax}
+                            x2={ax}
+                            y1={PAD_T}
+                            y2={ay}
+                            stroke={isSelected ? '#1178A8' : '#88ADD1'}
+                            strokeWidth={isSelected ? 1.8 : 1}
+                            strokeDasharray="2 4"
+                            strokeOpacity={isSelected ? 1 : 0.6}
+                          />
+                          {isSelected && (
+                            <circle cx={ax} cy={ay} r={10} fill="#1178A8" fillOpacity="0.16" />
+                          )}
+                          <polygon
+                            points={`${ax},${ay - 6.5} ${ax + 6.5},${ay} ${ax},${ay + 6.5} ${ax - 6.5},${ay}`}
+                            fill={isSelected ? '#0D223A' : fill}
+                            stroke="#F9FCFF"
+                            strokeWidth="1.5"
+                          />
+                        </g>
+                      );
+                    })}
+
+                    {/* Area & Curve */}
+                    {areaPath && <path d={areaPath} fill="#1259A3" fillOpacity="0.06" />}
+
+                    {linePath && (
+                      <path
+                        d={linePath}
+                        fill="none"
+                        stroke="#1259A3"
+                        strokeWidth="2.5"
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                      />
+                    )}
+
+                    {/* Lab Points & Non-Overlapping Value Labels */}
+                    {labLabelCoords.map(({ pt, cx, cy, labelX, labelY }, idx) => {
+                      const trend =
+                        idx > 0 ? evaluateTrend(activeLabs[idx - 1].value, pt.value, meta) : 'stable';
+                      const pointColor =
+                        idx === 0
+                          ? '#1259A3'
+                          : trend === 'progress'
+                            ? '#146B50'
+                            : trend === 'regression'
+                              ? '#A33636'
+                              : '#1259A3';
+                      const isSelected = selectedEventId === pt.id;
+                      return (
+                        <g
+                          key={pt.id}
+                          className="cursor-pointer"
+                          onClick={() => setSelectedEventId(pt.id)}
+                        >
+                          {isSelected && (
+                            <circle cx={cx} cy={cy} r={12} fill={pointColor} fillOpacity="0.16" />
+                          )}
+                          <circle
+                            cx={cx}
+                            cy={cy}
+                            r={isSelected ? 6.5 : 5.5}
+                            fill="#FFFFFF"
+                            stroke={pointColor}
+                            strokeWidth="2.5"
+                          />
+                          <text
+                            x={labelX}
+                            y={labelY}
+                            textAnchor="middle"
+                            fill="#0D223A"
+                            fontSize="12"
+                            fontWeight="700"
+                            stroke="#F9FCFF"
+                            strokeWidth="4"
+                            strokeLinejoin="round"
+                            paintOrder="stroke fill"
+                            className="tabular-nums"
+                          >
+                            {pt.value}
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {/* Collision-Free X-Axis Date Ticks */}
+                    {xAxisTicks.map((tick) => (
+                      <g key={tick.date}>
+                        <line
+                          x1={tick.x}
+                          x2={tick.x}
+                          y1={plotBottom}
+                          y2={plotBottom + 5}
+                          stroke="#88ADD1"
+                          strokeWidth="1"
+                        />
+                        <text
+                          x={tick.labelX}
+                          y={xTickY}
+                          textAnchor="middle"
+                          fill="#3F5D7D"
+                          fontSize="11"
+                          fontWeight="500"
+                          className="tabular-nums"
+                        >
+                          {formatShortDateKa(tick.date)}
+                        </text>
+                      </g>
+                    ))}
+                  </svg>
+                </div>
+
+                <p className="sm:hidden text-[11px] text-[#3F5D7D]">
+                  სრული გრაფიკის სანახავად გადაახვიეთ ჰორიზონტალურად ან ნახეთ ცხრილი ქვემოთ.
+                </p>
               </div>
 
               {/* Archival Inspector Line */}
@@ -890,12 +1116,14 @@ export function SyncedTimeline({
                   const trend = prev ? evaluateTrend(prev.value, selectedLab.value, meta) : 'stable';
                   const delta = prev ? selectedLab.value - prev.value : null;
                   return (
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
-                      <div className="space-y-0.5">
-                        <div className="font-semibold text-[#0D223A] tabular-nums">
-                          {meta.label}: {selectedLab.value} {meta.unit} - {formatDateKa(selectedLab.date)}
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 sm:gap-4 text-sm">
+                      <div className="space-y-1 min-w-0">
+                        <div className="font-semibold text-[#0D223A] tabular-nums flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <span>{meta.label}: {selectedLab.value} {meta.unit}</span>
+                          <span aria-hidden="true">-</span>
+                          <span className="whitespace-nowrap">{formatDateKa(selectedLab.date)}</span>
                         </div>
-                        <div className="text-xs text-[#3F5D7D]">
+                        <div className="text-xs text-[#3F5D7D] break-words">
                           {selectedLab.sourceLabel}
                           {medForSelectedLab
                             ? ` - აქტიური დოზა: ${medForSelectedLab.name}, ${medForSelectedLab.dose}`
@@ -903,7 +1131,7 @@ export function SyncedTimeline({
                         </div>
                       </div>
                       {prev && delta !== null && (
-                        <span className={`font-semibold whitespace-nowrap tabular-nums ${trendColorMap[trend]}`}>
+                        <span className={`font-semibold whitespace-nowrap shrink-0 tabular-nums ${trendColorMap[trend]}`}>
                           {trendLabelMap[trend]} ({delta > 0 ? '+' : ''}
                           {delta.toFixed(meta.unit === '%' || meta.id === 'tsh' ? 1 : 0)})
                         </span>
@@ -913,33 +1141,33 @@ export function SyncedTimeline({
                 })()}
 
                 {selectedMed && (
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
-                    <div className="space-y-0.5">
-                      <div className="font-semibold text-[#0D223A]">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 sm:gap-4 text-sm">
+                    <div className="space-y-1 min-w-0">
+                      <div className="font-semibold text-[#0D223A] break-words">
                         {selectedMed.name} - {selectedMed.dose}
                       </div>
-                      <div className="text-xs text-[#3F5D7D] tabular-nums">
+                      <div className="text-xs text-[#3F5D7D] tabular-nums break-words">
                         თარიღი: {formatDateKa(selectedMed.date)}
                         {selectedMed.note ? ` - ${selectedMed.note}` : ''}
                       </div>
                     </div>
-                    <span className="text-xs font-medium text-[#1259A3] whitespace-nowrap">
+                    <span className="text-xs font-semibold text-[#1259A3] whitespace-nowrap shrink-0">
                       დოზის ჩანაწერი
                     </span>
                   </div>
                 )}
 
                 {selectedApt && (
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
-                    <div className="space-y-0.5">
-                      <div className="font-semibold text-[#0D223A]">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 sm:gap-4 text-sm">
+                    <div className="space-y-1 min-w-0">
+                      <div className="font-semibold text-[#0D223A] break-words">
                         {selectedApt.doctor} - {selectedApt.clinic}
                       </div>
                       <div className="text-xs text-[#3F5D7D] tabular-nums">
                         თარიღი: {formatDateKa(selectedApt.date)} - სანიმუშო ჩაწერა
                       </div>
                     </div>
-                    <span className="text-xs font-semibold text-[#1178A8] whitespace-nowrap">
+                    <span className="text-xs font-semibold text-[#1178A8] whitespace-nowrap shrink-0">
                       {selectedApt.status === 'upcoming' ? 'დაჯავშნილი' : 'გავლილი'}
                     </span>
                   </div>
@@ -947,8 +1175,148 @@ export function SyncedTimeline({
 
                 {!selectedLab && !selectedMed && !selectedApt && (
                   <p className="text-sm text-[#3F5D7D]">
-                    დააკლიკეთ გრაფიკის ნებისმიერ ნიშნულს (●, ■, ◆) ან ქვემოთ არსებულ ჩანაწერს დეტალების სანახავად.
+                    დააკლიკეთ გრაფიკის ნებისმიერ ნიშნულს ან ქვემოთ არსებული ცხრილის რიგს დეტალების სანახავად.
                   </p>
+                )}
+              </div>
+
+              {/* Clean Responsive Chronological Timeline Grid / Table */}
+              <div className="rounded-lg bg-[#FFFFFF] border border-[#BCD2E8] overflow-hidden">
+                <div className="px-4 py-2.5 bg-[#DCE9F6]/55 border-b border-[#BCD2E8] flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-xs font-semibold text-[#0D223A]">
+                    სინქრონული ქრონოლოგია - {meta.label}
+                  </h4>
+                  <span className="text-xs text-[#3F5D7D] tabular-nums">
+                    სულ {chronologicalRows.length} ჩანაწერი (სანიმუშო)
+                  </span>
+                </div>
+
+                {/* Desktop Column Headers */}
+                <div
+                  aria-hidden="true"
+                  className="hidden sm:grid sm:grid-cols-[120px_96px_minmax(0,1fr)_auto] gap-3 px-4 py-2 bg-[#F6FAFE] border-b border-[#BCD2E8]/80 text-[11px] font-semibold text-[#3F5D7D]"
+                >
+                  <span>თარიღი</span>
+                  <span>ტიპი</span>
+                  <span>ჩანაწერი / წყარო</span>
+                  <span className="text-right">მნიშვნელობა / სტატუსი</span>
+                </div>
+
+                {chronologicalRows.length === 0 ? (
+                  <p className="p-4 text-sm text-[#3F5D7D]">
+                    ჩანაწერები არ არის დამატებული.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#BCD2E8]/75">
+                    {chronologicalRows.map((row) => {
+                      const isSelected = selectedEventId === row.id;
+                      return (
+                        <button
+                          key={row.id}
+                          type="button"
+                          onClick={() => setSelectedEventId(row.id)}
+                          className={`w-full text-left px-4 py-3 min-h-[44px] grid grid-cols-1 sm:grid-cols-[120px_96px_minmax(0,1fr)_auto] sm:items-center gap-1.5 sm:gap-3 transition-colors cursor-pointer ${
+                            isSelected ? 'bg-[#DCE9F6]/60' : 'hover:bg-[#F6FAFE]'
+                          }`}
+                        >
+                          {/* Date + Type row on mobile, separate aligned cols on desktop */}
+                          <div className="flex items-center justify-between gap-2 sm:contents">
+                            <span className="text-xs font-medium text-[#3F5D7D] tabular-nums whitespace-nowrap">
+                              {formatDateKa(row.date)}
+                            </span>
+
+                            <span
+                              className={`text-[11px] font-semibold whitespace-nowrap inline-flex items-center gap-1.5 ${
+                                row.kind === 'lab'
+                                  ? 'text-[#146B50]'
+                                  : row.kind === 'med'
+                                    ? 'text-[#1259A3]'
+                                    : 'text-[#1178A8]'
+                              }`}
+                            >
+                              <span
+                                className={
+                                  row.kind === 'lab'
+                                    ? 'w-2 h-2 rounded-full bg-[#146B50] shrink-0'
+                                    : row.kind === 'med'
+                                      ? 'w-2 h-2 rounded-[2px] bg-[#1259A3] shrink-0'
+                                      : 'w-2 h-2 rotate-45 bg-[#1178A8] shrink-0'
+                                }
+                                aria-hidden="true"
+                              />
+                              {row.kind === 'lab'
+                                ? 'ანალიზი'
+                                : row.kind === 'med'
+                                  ? 'დოზა'
+                                  : 'ჩაწერა'}
+                            </span>
+                          </div>
+
+                          {/* Description column */}
+                          <div className="min-w-0 text-sm text-[#0D223A] font-medium break-words">
+                            {row.kind === 'lab' && row.lab.sourceLabel}
+                            {row.kind === 'med' && (
+                              <span>
+                                {row.med.name}
+                                {row.med.note && (
+                                  <>
+                                    <span className="hidden sm:inline text-xs font-normal text-[#3F5D7D]" aria-hidden="true">
+                                      {' - '}
+                                    </span>
+                                    <span className="block sm:inline text-xs font-normal text-[#3F5D7D]">
+                                      {row.med.note}
+                                    </span>
+                                  </>
+                                )}
+                              </span>
+                            )}
+                            {row.kind === 'apt' && (
+                              <span>
+                                {row.apt.doctor}
+                                <span className="hidden sm:inline text-xs font-normal text-[#3F5D7D]" aria-hidden="true">
+                                  {' - '}
+                                </span>
+                                <span className="block sm:inline text-xs font-normal text-[#3F5D7D]">
+                                  {row.apt.clinic}
+                                </span>
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Value / Dose / Status column */}
+                          <div className="sm:text-right tabular-nums text-xs sm:text-sm font-semibold sm:whitespace-nowrap shrink-0">
+                            {row.kind === 'lab' && (
+                              <span className="inline-flex flex-wrap sm:justify-end items-baseline gap-x-2 gap-y-0.5">
+                                <span className="text-[#0D223A]">
+                                  {row.lab.value} {meta.unit}
+                                </span>
+                                {row.delta !== null && (
+                                  <span className={`text-xs ${trendColorMap[row.trend]}`}>
+                                    {row.delta > 0 ? '+' : ''}
+                                    {row.delta.toFixed(meta.unit === '%' || meta.id === 'tsh' ? 1 : 0)}
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                            {row.kind === 'med' && (
+                              <span className="text-[#1259A3]">{row.med.dose}</span>
+                            )}
+                            {row.kind === 'apt' && (
+                              <span
+                                className={
+                                  row.apt.status === 'upcoming'
+                                    ? 'text-[#1178A8]'
+                                    : 'text-[#3F5D7D]'
+                                }
+                              >
+                                {row.apt.status === 'upcoming' ? 'დაჯავშნილი' : 'გავლილი'}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             </div>
@@ -1066,7 +1434,7 @@ export function SyncedTimeline({
                     return (
                       <div
                         key={med.id}
-                        className={`py-3.5 px-2 -mx-2 rounded-md flex items-start justify-between gap-3 transition-colors ${
+                        className={`py-3.5 px-3 flex items-start justify-between gap-3 transition-colors ${
                           isSelected ? 'bg-[#DCE9F6]/55' : 'hover:bg-[#FFFFFF]'
                         }`}
                       >
@@ -1076,14 +1444,18 @@ export function SyncedTimeline({
                             setCompareMode('after');
                             setSelectedEventId(med.id);
                           }}
-                          className="flex-1 text-left cursor-pointer min-w-0"
+                          className="flex-1 text-left cursor-pointer min-w-0 space-y-0.5"
                         >
-                          <div className="text-sm font-semibold text-[#0D223A]">{med.name}</div>
-                          <div className="text-xs text-[#3F5D7D] mt-0.5 tabular-nums">
-                            {med.dose} - {formatDateKa(med.date)}
+                          <div className="text-sm font-semibold text-[#0D223A] break-words">
+                            {med.name}
+                          </div>
+                          <div className="text-xs text-[#3F5D7D] tabular-nums flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                            <span>{med.dose}</span>
+                            <span aria-hidden="true">-</span>
+                            <span className="whitespace-nowrap">{formatDateKa(med.date)}</span>
                           </div>
                           {med.note && (
-                            <div className="text-xs text-[#3F5D7D] mt-1">{med.note}</div>
+                            <div className="text-xs text-[#3F5D7D] pt-0.5 break-words">{med.note}</div>
                           )}
                         </button>
                         <button
@@ -1216,7 +1588,7 @@ export function SyncedTimeline({
                     return (
                       <div
                         key={apt.id}
-                        className={`py-3.5 px-2 -mx-2 rounded-md flex items-start justify-between gap-3 transition-colors ${
+                        className={`py-3.5 px-3 flex items-start justify-between gap-3 transition-colors ${
                           isSelected ? 'bg-[#DCE9F6]/55' : 'hover:bg-[#FFFFFF]'
                         }`}
                       >
@@ -1226,14 +1598,18 @@ export function SyncedTimeline({
                             setCompareMode('after');
                             setSelectedEventId(apt.id);
                           }}
-                          className="flex-1 text-left cursor-pointer min-w-0"
+                          className="flex-1 text-left cursor-pointer min-w-0 space-y-0.5"
                         >
-                          <div className="text-sm font-semibold text-[#0D223A]">{apt.doctor}</div>
-                          <div className="text-xs text-[#3F5D7D] mt-0.5 tabular-nums">
-                            {apt.clinic} - {formatDateKa(apt.date)}
+                          <div className="text-sm font-semibold text-[#0D223A] break-words">
+                            {apt.doctor}
+                          </div>
+                          <div className="text-xs text-[#3F5D7D] tabular-nums flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                            <span className="break-words">{apt.clinic}</span>
+                            <span aria-hidden="true">-</span>
+                            <span className="whitespace-nowrap">{formatDateKa(apt.date)}</span>
                           </div>
                           <div
-                            className={`text-xs font-medium mt-1 ${
+                            className={`text-xs font-medium pt-0.5 ${
                               apt.status === 'upcoming' ? 'text-[#1178A8]' : 'text-[#3F5D7D]'
                             }`}
                           >

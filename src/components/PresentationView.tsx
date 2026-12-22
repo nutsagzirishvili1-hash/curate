@@ -146,8 +146,8 @@ export function PresentationView({
             key={slide}
             className="animate-view-enter bg-[#F6FAFE] border border-[#BCD2E8] rounded-b-xl rounded-tr-xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch min-h-[440px] lg:min-h-[530px]"
           >
-            {/* Left Archival Sheet Column */}
-            <div className="lg:col-span-7 p-5 sm:p-10 lg:p-14 flex flex-col justify-between gap-6 sm:gap-8 min-w-0">
+            {/* Slide Content Column (top on mobile, right on desktop) */}
+            <div className="order-1 lg:order-2 lg:col-span-7 p-5 sm:p-10 lg:p-14 flex flex-col justify-between gap-6 sm:gap-8 min-w-0">
               <div className="flex items-center justify-between gap-4 pb-3 border-b border-[#BCD2E8]/70 text-xs font-medium text-[#3F5D7D] tabular-nums">
                 <span>{slide + 1} / {SLIDE_COUNT}</span>
                 {slide === 1 && <span>სანიმუშო ჩანაწერი</span>}
@@ -333,12 +333,12 @@ export function PresentationView({
               </div>
             </div>
 
-            {/* Right Soft Mounted Portrait Frame inside the Folder */}
-            <div className="lg:col-span-5 bg-[#DCE9F6]/55 border-t lg:border-t-0 lg:border-l border-[#BCD2E8] p-6 sm:p-8 flex items-center justify-center">
-              <div className="w-full h-full max-h-[450px] rounded-lg bg-[#F5F9FC] border border-[#BCD2E8] flex items-end justify-center px-5 pt-6 pb-0 overflow-hidden">
+            {/* Soft Mounted Portrait Frame (bottom on mobile, left on desktop so natural right-facing poses point into slide content) */}
+            <div className="order-2 lg:order-1 lg:col-span-5 bg-[#DCE9F6]/55 border-t lg:border-t-0 lg:border-r border-[#BCD2E8] p-6 sm:p-8 flex items-center justify-center">
+              <div className="w-full h-full max-h-[450px] rounded-lg bg-[#F5F9FC] border border-[#BCD2E8] flex items-end justify-center px-5 pt-5 pb-0 overflow-hidden">
                 <CharacterPose
                   pose={activePose}
-                  className="h-[270px] sm:h-[330px] lg:h-[400px] w-auto"
+                  className="h-[260px] sm:h-[320px] lg:h-[380px] w-auto"
                 />
               </div>
             </div>

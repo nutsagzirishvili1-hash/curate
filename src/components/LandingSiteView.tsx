@@ -127,7 +127,7 @@ export function LandingSiteView({
           id="hero"
           className="py-10 sm:py-16 grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch"
         >
-          <div className="lg:col-span-7 flex flex-col justify-center space-y-6">
+          <div className="order-1 lg:order-2 lg:col-span-7 flex flex-col justify-center space-y-6">
             <div className="text-xs font-medium text-[#3F5D7D]">
               სამედიცინო არქივის პროტოტიპი - გრანტის დემო
             </div>
@@ -208,12 +208,12 @@ export function LandingSiteView({
             </div>
           </div>
 
-          {/* Mounted Portrait Mat inside Editorial Frame */}
-          <div className="lg:col-span-5 bg-[#DCE9F6]/65 border border-[#BCD2E8] rounded-xl p-6 sm:p-8 flex items-center justify-center">
-            <div className="w-full h-full min-h-[290px] rounded-lg bg-[#F5F9FC] border border-[#BCD2E8] flex items-end justify-center px-5 pt-6 pb-0 overflow-hidden">
+          {/* Mounted Portrait Mat (bottom on mobile, left on desktop so natural presenting gesture points right toward headline & CTA) */}
+          <div className="order-2 lg:order-1 lg:col-span-5 bg-[#DCE9F6]/65 border border-[#BCD2E8] rounded-xl p-6 sm:p-8 flex items-center justify-center">
+            <div className="w-full h-full min-h-[280px] rounded-lg bg-[#F5F9FC] border border-[#BCD2E8] flex items-end justify-center px-5 pt-5 pb-0 overflow-hidden">
               <CharacterPose
                 pose="presenting"
-                className="h-[270px] sm:h-[330px] lg:h-[380px] w-auto"
+                className="h-[260px] sm:h-[320px] lg:h-[380px] w-auto"
               />
             </div>
           </div>
@@ -313,9 +313,11 @@ export function LandingSiteView({
               <div className="lg:col-span-7 divide-y divide-[#BCD2E8] border-y border-[#BCD2E8]">
                 {GRANT_BUDGET.map((item) => (
                   <div key={item.id} className="py-3.5 space-y-2">
-                    <div className="flex items-center justify-between gap-4 text-sm">
-                      <span className="font-medium text-[#0D223A]">{item.label}</span>
-                      <span className="font-semibold text-[#0D223A] tabular-nums whitespace-nowrap">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
+                      <span className="font-medium text-[#0D223A] min-w-0 break-words">
+                        {item.label}
+                      </span>
+                      <span className="font-semibold text-[#0D223A] tabular-nums whitespace-nowrap shrink-0">
                         {item.amount.toLocaleString('en-US')} ლარი
                       </span>
                     </div>

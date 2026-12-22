@@ -10,30 +10,33 @@ interface CropSpec {
   alt: string;
 }
 
-// Measured bounding boxes from the 1344 x 756 character sheet
+// Measured bounding boxes from the 1344 x 756 character sheet.
+// All 3 poses share the exact same top (y=44) and height (h=682) so
+// head scale and foot baseline (sheet y=714) stay locked when switching poses.
+// Natural sheet facing: thinking -> right, presenting -> gestures right, victory -> forward.
 const SHEET_W = 1344;
 const SHEET_H = 756;
 
 const POSE_CROPS: Record<CharacterPoseName, CropSpec> = {
   thinking: {
-    x: 165,
-    y: 48,
-    w: 270,
-    h: 688,
+    x: 168,
+    y: 44,
+    w: 262,
+    h: 682,
     alt: 'CuraNote პერსონაჟი - ფიქრის პოზა',
   },
   presenting: {
-    x: 526,
-    y: 48,
-    w: 358,
-    h: 688,
+    x: 536,
+    y: 44,
+    w: 344,
+    h: 682,
     alt: 'CuraNote პერსონაჟი - პრეზენტაციის პოზა',
   },
   victory: {
-    x: 892,
-    y: 42,
-    w: 320,
-    h: 694,
+    x: 896,
+    y: 44,
+    w: 311,
+    h: 682,
     alt: 'CuraNote პერსონაჟი - გამარჯვების პოზა',
   },
 };
@@ -55,7 +58,7 @@ export function CharacterPose({ pose, className = '' }: CharacterPoseProps) {
   if (imgError) {
     return (
       <div
-        className={`flex items-center justify-center rounded-xl bg-[#F4F7FA] text-[#1259A3] font-editorial font-semibold text-sm ${className}`}
+        className={`flex items-center justify-center rounded-xl bg-[#F4F7FA] text-[#1259A3] font-editorial font-semibold text-sm shrink-0 ${className}`}
         style={{ aspectRatio: `${crop.w} / ${crop.h}` }}
       >
         CuraNote
@@ -65,7 +68,8 @@ export function CharacterPose({ pose, className = '' }: CharacterPoseProps) {
 
   return (
     <div
-      className={`relative overflow-hidden select-none transition-opacity duration-200 ${className}`}
+      data-pose={pose}
+      className={`relative overflow-hidden select-none shrink-0 ${className}`}
       style={{ aspectRatio: `${crop.w} / ${crop.h}` }}
     >
       <img
