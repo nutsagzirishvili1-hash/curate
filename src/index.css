@@ -1,0 +1,81 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", "Noto Sans Georgian", system-ui, -apple-system, sans-serif;
+  --font-serif: "Fraunces", "Noto Serif Georgian", Georgia, serif;
+
+  --color-paper: #EAF3FA;
+  --color-sheet: #F6FAFE;
+  --color-tab-bar: #DCE9F6;
+  --color-light-table: #F9FCFF;
+  --color-ink: #0D223A;
+  --color-ink-muted: #3F5D7D;
+  --color-rule: #BCD2E8;
+  --color-cobalt: #1259A3;
+  --color-cobalt-dark: #0C4178;
+  --color-cerulean: #1178A8;
+  --color-progress: #146B50;
+  --color-regression: #A33636;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    scroll-behavior: smooth;
+    overflow-x: hidden;
+    max-width: 100%;
+  }
+
+  h1, h2, h3, h4 {
+    text-wrap: balance;
+  }
+
+  button, a, input, select, textarea {
+    outline-color: var(--color-cobalt);
+  }
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle backlit medical light-table grid */
+.light-table-surface {
+  background-color: #F9FCFF;
+  background-image:
+    linear-gradient(to right, rgba(18, 89, 163, 0.065) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(18, 89, 163, 0.065) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* Smooth fade-slide transitions (compositor-only) */
+@keyframes viewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-view-enter {
+  animation: viewEnter 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-view-enter {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}
